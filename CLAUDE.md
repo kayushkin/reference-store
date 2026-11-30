@@ -12,7 +12,7 @@ There is one reference-store per llm-bridge-server, and an id means the record o
 
 - `GET /types`, `GET /types/{type}`: the list, open to any caller. kanban-store, journal-store and prediction-store read their type vocabulary from here; chat surfaces read the id patterns to spot ids locally.
 - `GET /vocabulary`: the summary formats, the access rules, and the grant relation and resource types.
-- `POST /resolve {"ids":[…]}` (at most 128): for each id, every record it names. A match carries the store's answer unchanged in `data`, with `label` (the row's label field) and `page_url` (the row's page template filled in) beside it; a record the caller may not see comes back `{"type","service","refused":true}` with nothing else. An id nothing holds is `[]`. A store that could not answer goes in `errors` and is not cached.
+- `POST /resolve {"ids":[…]}` (at most 128): for each id, every record it names. A match carries the store's answer unchanged in `data`, with `label` (the row's label field) and `page_url` (the row's page template filled in) beside it; a record the caller may not see comes back `{"type","service","refused":true}` with nothing else. An id nothing holds is `[]`: the store answered 404 with a body of its own. A 404 whose body is Go's `404 page not found` means the service has no such route (a wrong `get` route or a wrong address), so it goes in `errors`, like a store that could not answer; errors are not cached.
 - `GET /attachments/{id}`: a picture of the record (the row's `attachment` route on the owning service: a photo's thumbnail, a possession's or outfit's image), for the caller, at most 10 MiB and only an `image/…`; 404 when the id names no one record the caller may see with a picture. A chat link's reply attaches these.
 - `GET /search?q=`: the @ picker. Each mentionable type the caller may see whole is searched and its answer passed through.
 
@@ -32,7 +32,7 @@ A store's answer for (type, id) is reused for `record_cache_seconds` (60), and a
 
 ## Adding a type
 
-One row in `types.go`. Configure deployed services in `REFERENCE_STORE_SERVICE_URLS`. Unconfigured services remain in the catalog; lookups and searches return explicit errors without sending a request. An unconfigured page site leaves the page link empty. The supplied unit covers the full catalog, checked by `TestTheUnitAddressesEveryService`. `TestNoTwoTypesClaimOneID` holds that no two patterns claim one id. Check each summary field and the page against a real record before you ship the row: a missing field shows nothing, and a page placeholder the record lacks leaves no link.
+One row in `types.go`. Configure deployed services in `REFERENCE_STORE_SERVICE_URLS`. Unconfigured services remain in the catalog; lookups and searches return explicit errors without sending a request. An unconfigured page site leaves the page link empty. The supplied unit covers the full catalog, checked by `TestTheUnitAddressesEveryService`. `TestNoTwoTypesClaimOneID` holds that no two patterns claim one id. A `search` route ends in `=`, because the query is appended to it, and must exist on the service; a service with no search route leaves `search` empty. Check each summary field and the page against a real record before you ship the row: a missing field shows nothing, and a page placeholder the record lacks leaves no link.
 
 A type with no page of its own leaves `page` empty; the chip then opens the generic record page that shows any record.
 

@@ -118,7 +118,10 @@ func newStores(t *testing.T) *stores {
 	mux.HandleFunc("GET /predictions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		s.fetches.Add(1)
 		if r.PathValue("id") != "prediction_000001" {
-			http.NotFound(w, r)
+			// prediction-store's own miss, not Go's router 404.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"error":"not found: prediction ` + r.PathValue("id") + `"}`))
 			return
 		}
 		w.Write([]byte(`{"id":"prediction_000001","claim":"it rains"}`))
@@ -131,8 +134,10 @@ func newStores(t *testing.T) *stores {
 			http.Error(w, "no token", http.StatusUnauthorized)
 			return
 		}
+		// llm-bridge-server answers a session the caller may not see as it
+		// answers one that does not exist (measured 2026-11-30).
 		if r.Header.Get(PrincipalIDHeader) != "principal_000001" {
-			http.Error(w, "not yours", http.StatusForbidden)
+			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
 		w.Write([]byte(`{"session_id":"` + r.PathValue("id") + `","display_name":"a chat"}`))
@@ -147,9 +152,10 @@ func newStores(t *testing.T) *stores {
 		}
 		switch r.PathValue("id") {
 		case "principal_000002":
-			w.Write([]byte(`[{"relation":"can_see_references","resource_type":"reference_type","resource_id":"prediction"},
-				{"relation":"can_see_references","resource_type":"reference","resource_id":"person_000007"},
-				{"relation":"can_see_references","resource_type":"reference_type","resource_id":"person","revoked_at":5}]`))
+			// grant-store's effective set holds only grants in force: it
+			// never returns a revoked one.
+			w.Write([]byte(`[{"relation":"can_see_references","resource_type":"reference_type","resource_id":"prediction","revoked_at":0},
+				{"relation":"can_see_references","resource_type":"reference","resource_id":"person_000007","revoked_at":0}]`))
 		default:
 			w.Write([]byte(`[]`))
 		}
@@ -224,7 +230,7 @@ func TestGrantsOpenATypeOrOneRecordAndNothingElse(t *testing.T) {
 	if m := results["person_000007"]; len(m) != 1 || m[0].Refused {
 		t.Errorf("the record grant: %+v", m)
 	}
-	// The type grant on person is revoked, so another person stays shut.
+	// Only one person is granted, so another person stays shut.
 	if m := results["person_000008"]; len(m) != 1 || !m[0].Refused || m[0].Data != nil || m[0].Label != "" {
 		t.Errorf("an ungranted record: %+v", m)
 	}
@@ -232,7 +238,9 @@ func TestGrantsOpenATypeOrOneRecordAndNothingElse(t *testing.T) {
 
 func TestTheOwnerDecidesASessionAsTheCaller(t *testing.T) {
 	server, _ := newTestServer(t)
-	if m := resolveAs(t, server, PrincipalIDHeader, "principal_000003", "br_1794083694355010889")["br_1794083694355010889"]; len(m) != 1 || !m[0].Refused || m[0].Data != nil {
+	// The bridge answers 404 for another principal's session, so it reads as
+	// unknown: nothing about it, not even that it exists.
+	if m := resolveAs(t, server, PrincipalIDHeader, "principal_000003", "br_1794083694355010889")["br_1794083694355010889"]; len(m) != 0 {
 		t.Errorf("another principal's session: %+v", m)
 	}
 	if m := resolveAs(t, server, PrincipalIDHeader, "principal_000001", "br_1794083694355010889")["br_1794083694355010889"]; len(m) != 1 || m[0].Refused {

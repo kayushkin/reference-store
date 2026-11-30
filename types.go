@@ -38,7 +38,9 @@ const (
 	// (reference <id>) in grant-store.
 	AccessByGrant Access = "grant"
 	// AccessByOwner: the owning service decides. It is asked as the caller
-	// (X-Principal-Id), and a refusal (403 or 404) is a refusal here.
+	// (X-Principal-Id). A 403 is a refusal here; a 404 is an id nothing
+	// holds, which is how llm-bridge-server answers for a session the caller
+	// may not see.
 	AccessByOwner Access = "owner"
 )
 
@@ -173,9 +175,9 @@ func buildTypes() []ReferenceType {
 			Page:       "/?session={id}",
 			Access:     AccessByOwner, Credential: CredentialBridgeServiceToken,
 		},
-		{Type: "instance", Service: "llm-bridge-server", Search: "/api/instances?q=", Access: AccessByGrant, Description: "A harness instance sessions run on."},
-		{Type: "machine", Service: "llm-bridge-server", Search: "/machines", Access: AccessByGrant, Description: "A machine harness instances run on."},
-		{Type: "service", Service: "healthcheck", Search: "/api/services?q=", Access: AccessByGrant, Description: "A service healthcheck watches."},
+		{Type: "instance", Service: "llm-bridge-server", Access: AccessByGrant, Description: "A harness instance sessions run on."},
+		{Type: "machine", Service: "llm-bridge-server", Access: AccessByGrant, Description: "A machine harness instances run on."},
+		{Type: "service", Service: "healthcheck", Access: AccessByGrant, Description: "A service healthcheck watches."},
 		{Type: "skill", Service: "skill-store", Search: "/skills?q=", Access: AccessByGrant, Description: "A skill in skill-store; its ids are small integers, so it is never spotted in prose."},
 		{Type: "tool", Service: "tool-store", Search: "/tools?q=", Access: AccessByGrant, Description: "A tool in tool-store; its ids are small integers, so it is never spotted in prose."},
 		{
@@ -201,7 +203,7 @@ func buildTypes() []ReferenceType {
 			Page:       "/?view=work-graph&repo={data.repo.id}&commit={data.commit.sha}",
 			Access:     AccessByGrant,
 		},
-		{Type: "agent", Service: "agent-store", Search: "/api/agents?q=", Access: AccessByGrant, Description: "An agent identity in agent-store."},
+		{Type: "agent", Service: "agent-store", Access: AccessByGrant, Description: "An agent identity in agent-store."},
 		{
 			// /api/search, not /api/items: /api/items ignores q. One id space
 			// for every noteboard item type; the item's own type says which.
@@ -569,6 +571,9 @@ func ValidateReferenceConfiguration(types []ReferenceType, serviceURLs, siteURLs
 		seen[row.Type] = true
 		if row.Access != AccessByGrant && row.Access != AccessByOwner {
 			problems = append(problems, fmt.Sprintf("type %q has access %q", row.Type, row.Access))
+		}
+		if row.Search != "" && !strings.HasSuffix(row.Search, "=") {
+			problems = append(problems, fmt.Sprintf("type %q search %q must end in = so the query is a value", row.Type, row.Search))
 		}
 		for _, field := range row.Summary {
 			if !formats[field.Format] {

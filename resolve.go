@@ -240,6 +240,8 @@ func (r *Resolver) fetch(ctx context.Context, row *ReferenceType, id string, cal
 		return nil, false, err
 	}
 	switch {
+	case response.StatusCode == http.StatusNotFound && isRouterNotFound(body):
+		return nil, false, noRouteError(row.Service, row.Get)
 	case response.StatusCode == http.StatusNotFound:
 		return nil, false, nil
 	case asCaller && response.StatusCode == http.StatusForbidden:
@@ -252,6 +254,22 @@ func (r *Resolver) fetch(ctx context.Context, row *ReferenceType, id string, cal
 		return nil, false, fmt.Errorf("%s answered something that is not JSON", row.Service)
 	}
 	return body, true, nil
+}
+
+// routerNotFoundBody is what Go's http.ServeMux answers for a path it has no
+// route for. Every store answers an id it does not hold with a 404 body of its
+// own ({"error":"not found: …"}, or llm-bridge-server's "session not found"),
+// so this body says the row's route or the service's address is wrong, not
+// that the id is unknown. Read as a miss, it would hide every chip of the type
+// and be cached as a miss.
+const routerNotFoundBody = "404 page not found"
+
+func isRouterNotFound(body []byte) bool {
+	return strings.TrimSpace(string(body)) == routerNotFoundBody
+}
+
+func noRouteError(service, route string) error {
+	return fmt.Errorf("%s has no route GET %s: it answered %q, so the type's route or the service's address is wrong", service, route, routerNotFoundBody)
 }
 
 func firstLine(body []byte) string {
@@ -400,13 +418,16 @@ func (r *Resolver) Attachment(ctx context.Context, caller Caller, id string) (st
 		return "", nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		// The record has no picture (an outfit nobody photographed).
-		return "", nil, ErrNoAttachment
-	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, MaximumAttachmentBytes+1))
 	if err != nil {
 		return "", nil, err
+	}
+	if response.StatusCode == http.StatusNotFound {
+		if isRouterNotFound(body) {
+			return "", nil, noRouteError(row.Service, row.Attachment)
+		}
+		// The record has no picture (an outfit nobody photographed).
+		return "", nil, ErrNoAttachment
 	}
 	if response.StatusCode != http.StatusOK {
 		return "", nil, fmt.Errorf("%s answered %d: %s", row.Service, response.StatusCode, firstLine(body))
